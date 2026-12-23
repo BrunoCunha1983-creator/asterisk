@@ -34,6 +34,9 @@ RUN ./configure --with-pjproject-bundled --with-jansson-bundled \
        --enable res_ari_endpoints \
        --enable res_ari_recordings \
        --enable res_ari_playbacks \
+       --enable app_audiosocket \
+       --enable chan_audiosocket \
+       --enable res_audiosocket \
        --enable app_queue \
        --enable app_confbridge \
        --enable app_voicemail \
@@ -93,11 +96,26 @@ RUN git clone "$CHAN_DONGLE_REPO" /src/chan_dongle \
     && make -j"$(nproc)" \
     && cp chan_dongle.so /stage/usr/lib/asterisk/modules/chan_dongle.so
 
+FROM debian:bookworm-slim AS ava-build
+ARG AVA_REF=52778d7748f3356f90a4a8d93b654b01f38c95b4
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates build-essential python3-dev python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+RUN git init /opt/ava-source \
+    && cd /opt/ava-source \
+    && git remote add origin https://github.com/hkjarral/AVA-AI-Voice-Agent-for-Asterisk.git \
+    && git fetch --depth 1 origin "$AVA_REF" \
+    && git checkout --detach FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "$AVA_REF" \
+    && python3 -m venv /opt/ava-venv \
+    && /opt/ava-venv/bin/pip install --no-cache-dir -r requirements.txt \
+    && /opt/ava-venv/bin/pip check
+
 FROM debian:bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates python3 python3-serial curl jq usbutils usb-modeswitch usb-modeswitch-data udev fail2ban nftables \
-    espeak-ng sox \
+    espeak-ng sox tzdata libgomp1 libstdc++6 \
     libedit2 libxml2 libxslt1.1 libsqlite3-0 libuuid1 libssl3 libncurses6 libcurl4 libsrtp2-1 \
     libopus0 libspeex1 libspeexdsp1 libgsm1 libogg0 libvorbis0a libvorbisenc2 libvorbisfile3 \
     liburiparser1 libnewt0.52 \
@@ -105,6 +123,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /stage/usr/ /usr/
 COPY --from=builder /stage/var/lib/asterisk/ /var/lib/asterisk/
+COPY --from=ava-build /opt/ava-venv /opt/ava-venv
+COPY --from=ava-build /opt/ava-source/src /app/src
+COPY --from=ava-build /opt/ava-source/main.py /app/main.py
+COPY --from=ava-build /opt/ava-source/config /opt/ava-defaults
+COPY --from=ava-build /opt/ava-source/LICENSE /usr/share/doc/asterisk-ha/AVA-LICENSE
+RUN useradd --system --no-create-home --shell /usr/sbin/nologin bcava
 COPY rootfs/ /
 
 # Deterministic PT-PT wake-up prompt owned by this add-on. Asterisk's WAV reader

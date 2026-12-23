@@ -3,6 +3,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import json, subprocess, re, glob
+from bc_persistence import load_json, save_json, atomic_text
 
 from gsm_runtime import active_dongles
 
@@ -19,13 +20,6 @@ def run(cmd, timeout=8):
 def ast(command):
     safe=command.replace('"','\\"')
     return run(f'asterisk -C {CONF}/asterisk.conf -rx "{safe}"')
-
-def load_json(path, default):
-    try: return json.loads(Path(path).read_text())
-    except Exception: return default
-
-def save_json(path, obj):
-    Path(path).write_text(json.dumps(obj,indent=2,ensure_ascii=False))
 
 def esc(v):
     return str(v).replace('\\','\\\\').replace(';','').replace('\n',' ').strip()
@@ -125,12 +119,12 @@ def render_managed(data):
             f' same => n,Goto(from-internal,{ht_target},1)'
         ]
 
-    (CONF/'pjsip_gui.conf').write_text('\n'.join(pjs)+'\n')
-    (CONF/'extensions_gui.conf').write_text('\n'.join(dial)+'\n')
-    (CONF/'voicemail_gui.conf').write_text('\n'.join(voicemail)+'\n')
-    (CONF/'extensions_dongle_gui.conf').write_text(f'; AUTO-GENERATED\nexten => s,1,NoOp(Incoming GSM)\n same => n,Goto(from-internal,{incoming_target},1)\n')
-    (CONF/'extensions_ht503_gui.conf').write_text('\n'.join(ht_dial)+'\n')
-    (CONF/'dongle.conf').write_text('\n'.join(dong)+'\n')
+    atomic_text(CONF/'pjsip_gui.conf', '\n'.join(pjs)+'\n')
+    atomic_text(CONF/'extensions_gui.conf', '\n'.join(dial)+'\n')
+    atomic_text(CONF/'voicemail_gui.conf', '\n'.join(voicemail)+'\n')
+    atomic_text(CONF/'extensions_dongle_gui.conf', f'; AUTO-GENERATED\nexten => s,1,NoOp(Incoming GSM)\n same => n,Goto(from-internal,{incoming_target},1)\n')
+    atomic_text(CONF/'extensions_ht503_gui.conf', '\n'.join(ht_dial)+'\n')
+    atomic_text(CONF/'dongle.conf', '\n'.join(dong)+'\n')
 
 def apply_managed(old, new):
     render_managed(new)

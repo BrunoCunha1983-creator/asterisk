@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json, os, re, secrets
 from pathlib import Path
+from bc_persistence import atomic_text, save_json
 
 from nat import apply_nat
 from webrtc_runtime import apply_webrtc_runtime
@@ -15,7 +16,7 @@ if secfile.exists():
 else:
     sec={'ami_user':'homeassistant','ami_password':secrets.token_urlsafe(24),
          'ari_user':'homeassistant','ari_password':secrets.token_urlsafe(24)}
-    secfile.write_text(json.dumps(sec,indent=2))
+    save_json(secfile, sec)
     os.chmod(secfile,0o600)
 
 repls={
@@ -27,7 +28,7 @@ repls={
 for p in CONF.glob('*.conf'):
     text=p.read_text(errors='ignore'); old=text
     for k,v in repls.items(): text=text.replace(k,v)
-    if text!=old: p.write_text(text)
+    if text!=old: atomic_text(p, text)
 
 # Keep the Asterisk UNIX control socket available: the WebGUI, watchdogs and
 # diagnostics use "asterisk -rx" internally. The option below controls only the
@@ -51,7 +52,7 @@ if asterisk_conf.exists():
 
     text=set_ast_option(text, 'hideconnect', wanted_hide)
     text=set_ast_option(text, 'disable_remote_console_shell', 'yes')
-    asterisk_conf.write_text(text.rstrip()+'\n')
+    atomic_text(asterisk_conf, text.rstrip()+'\n')
     print('[CLI] UNIX control socket enabled; connection messages %s' % (
         'shown' if show_unix else 'hidden'
     ))
@@ -104,7 +105,7 @@ if extensions_conf.exists():
             count=1,
             flags=re.I|re.M,
         )
-        extensions_conf.write_text(text)
+        atomic_text(extensions_conf, text)
 
 # *68 is the phone-side entry point for Serviço Despertar. Existing installs
 # keep their persistent extensions.conf, so inject/update the managed block on
@@ -149,7 +150,7 @@ if extensions_conf.exists():
             count=1,
             flags=re.I|re.M,
         )
-        extensions_conf.write_text(text)
+        atomic_text(extensions_conf, text)
 
 # Configure PJSIP/RTP NAT after template substitutions. This keeps LAN media on
 # the private address while advertising the public address to remote phones.
@@ -208,7 +209,7 @@ if modules.exists():
     else:
         print('[MODULES] optional cleanup disabled: normal Asterisk autoload retained')
 
-    modules.write_text('\n'.join(lines).rstrip()+'\n')
+    atomic_text(modules, '\n'.join(lines).rstrip()+'\n')
 
 cdr=CONF/'cdr.conf'
 if cdr.exists():
@@ -226,7 +227,7 @@ if cel_custom.exists():
     migrated=re.sub(r'(?i)\bCIDName\b', 'Name', cel_text)
     migrated=re.sub(r'(?i)\bCIDNum\b', 'Num', migrated)
     if migrated != cel_text:
-        cel_custom.write_text(migrated)
+        atomic_text(cel_custom, migrated)
         print('[CEL] migrated advanced fields CIDName/CIDNum -> Name/Num')
 
 pbx=STATE/'pbx.json'
@@ -251,7 +252,7 @@ if not pbx.exists():
       'ivrs':[],
       'routes':{'gsm_prefix':'9','incoming_target':'100'}
     }
-    pbx.write_text(json.dumps(data,indent=2))
+    save_json(pbx, data)
 else:
     # Add new managed sections without deleting existing PBX data.
     try:
@@ -261,6 +262,6 @@ else:
             data['ht503']=default_ht503(); changed=True
         if 'ivrs' not in data or not isinstance(data.get('ivrs'), list):
             data['ivrs']=[]; changed=True
-        if changed: pbx.write_text(json.dumps(data,indent=2,ensure_ascii=False))
+        if changed: save_json(pbx, data)
     except Exception:
         pass

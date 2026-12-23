@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import ipaddress
 import json, re
+from bc_persistence import atomic_text
 
 from backend import CONF, PBX, SEC, ast, load_json, save_json, token, render_managed, run, usb_ports
 from ui import INDEX
@@ -305,7 +306,7 @@ class H(BaseHTTPRequestHandler):
             if not re.fullmatch(r'[A-Za-z0-9_.-]+\.conf',n) or not (CONF/n).exists():
                 self._audit(404,'invalid-config-file'); self.sendj({'ok':False,'error':'invalid file'},400); return
             try:
-                (CONF/n).write_text(str(data.get('content','')))
+                atomic_text(CONF/n, str(data.get('content','')))
                 if n.startswith('pjsip'): out=ast('pjsip reload')
                 elif n.startswith('extensions'): out=ast('dialplan reload')
                 elif n.startswith('voicemail'): out=ast('voicemail reload')

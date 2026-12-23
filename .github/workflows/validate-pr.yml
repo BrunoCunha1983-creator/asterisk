@@ -41,6 +41,16 @@ jobs:
             asterisk/rootfs/opt/asterisk-ha/server_entry.py
           python -m py_compile custom_components/asterisk_pbx/*.py
 
+      - name: Test durable PBX state and AVA dialplan
+        env:
+          PYTHONPATH: asterisk/rootfs/opt/asterisk-ha
+        run: |
+          python -m pip install PyYAML pyserial
+          python -m compileall -q asterisk/rootfs/opt/asterisk-ha
+          python -m unittest discover -s asterisk/tests -v
+          sh -n asterisk/rootfs/usr/local/bin/asterisk-ha-start
+          PYTHONPATH=asterisk/rootfs/opt/asterisk-ha python -c "import server_entry_runtime as r; assert 'AVA AI' in r.app.server.INDEX"
+
       - name: Validate JSON files
         run: |
           python -m json.tool custom_components/asterisk_pbx/manifest.json >/dev/null
@@ -224,7 +234,7 @@ jobs:
                   'sip_port':5060,
               }
               nat.patch_transport(pjs, state)
-              nat.patch_rtp(rtp)
+              nat.patch_rtp(rtp, {**state, 'rtp_start': 12000, 'rtp_end': 16000})
               out = pjs.read_text()
               assert 'symmetric_transport=yes' in out
               assert 'local_net=192.168.1.0/24' in out
@@ -236,6 +246,8 @@ jobs:
               assert out.index('local_net=192.168.1.0/24') < include
               assert out.index('external_media_address=203.0.113.44') < include
               assert 'stunaddr=' not in rtp.read_text()
+              assert 'rtpstart=12000' in rtp.read_text()
+              assert 'rtpend=16000' in rtp.read_text()
           assert nat._valid_network('auto') == ''
           assert nat._valid_network('192.168.1.44/24') == '192.168.1.0/24'
           PY
@@ -327,8 +339,8 @@ jobs:
           grep -q '/api/security' asterisk/rootfs/opt/asterisk-ha/server.py
           grep -q 'Sensitive credentials endpoint disabled' asterisk/rootfs/opt/asterisk-ha/server.py
           grep -q '/api/ivr-upload' asterisk/rootfs/opt/asterisk-ha/server.py
-          grep -q 'server_entry.py' asterisk/rootfs/usr/local/bin/asterisk-ha-start
-          grep -q 'fail2ban-client -x start' asterisk/rootfs/usr/local/bin/asterisk-ha-start
+          grep -q 'server_entry_runtime.py' asterisk/rootfs/usr/local/bin/asterisk-ha-start
+          grep -q 'fail2ban-client -f -x' asterisk/rootfs/usr/local/bin/asterisk-ha-start
           grep -q '/share/asterisk-ivr' asterisk/rootfs/usr/local/bin/asterisk-ha-start
           grep -q 'fxs_secret' asterisk/rootfs/opt/asterisk-ha/ht503.py
           grep -q 'module reload res_pjsip.so' asterisk/rootfs/opt/asterisk-ha/server_entry.py
@@ -342,3 +354,23 @@ jobs:
           grep -q 'NET_ADMIN' asterisk/config.yaml
           grep -q 'fail2ban nftables' asterisk/Dockerfile
           grep -q 'asterisk_pbx' custom_components/asterisk_pbx/manifest.json
+
+  candidate-amd64-image:
+    if: github.event_name == 'pull_request' && github.head_ref == 'bc-ava-persistence-v0.3.0'
+    runs-on: ubuntu-latest
+    needs: validate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build candidate without publishing
+        uses: docker/build-push-action@v6
+        with:
+          context: ./asterisk
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: bc-asterisk-ava:rc-test
+      - name: Check packaged Asterisk and AVA imports
+        run: |
+          docker run --rm --entrypoint /usr/sbin/asterisk bc-asterisk-ava:rc-test -V
+          docker run --rm --entrypoint /opt/ava-venv/bin/python bc-asterisk-ava:rc-test -c 'import sys; sys.path.insert(0,"/app"); import src.engine'
