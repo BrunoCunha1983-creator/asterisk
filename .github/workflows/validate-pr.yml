@@ -234,7 +234,7 @@ jobs:
                   'sip_port':5060,
               }
               nat.patch_transport(pjs, state)
-              nat.patch_rtp(rtp)
+              nat.patch_rtp(rtp, {**state, 'rtp_start': 12000, 'rtp_end': 16000})
               out = pjs.read_text()
               assert 'symmetric_transport=yes' in out
               assert 'local_net=192.168.1.0/24' in out
@@ -246,6 +246,8 @@ jobs:
               assert out.index('local_net=192.168.1.0/24') < include
               assert out.index('external_media_address=203.0.113.44') < include
               assert 'stunaddr=' not in rtp.read_text()
+              assert 'rtpstart=12000' in rtp.read_text()
+              assert 'rtpend=16000' in rtp.read_text()
           assert nat._valid_network('auto') == ''
           assert nat._valid_network('192.168.1.44/24') == '192.168.1.0/24'
           PY
