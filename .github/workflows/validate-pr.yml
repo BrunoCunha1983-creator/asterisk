@@ -339,8 +339,8 @@ jobs:
           grep -q '/api/security' asterisk/rootfs/opt/asterisk-ha/server.py
           grep -q 'Sensitive credentials endpoint disabled' asterisk/rootfs/opt/asterisk-ha/server.py
           grep -q '/api/ivr-upload' asterisk/rootfs/opt/asterisk-ha/server.py
-          grep -q 'server_entry.py' asterisk/rootfs/usr/local/bin/asterisk-ha-start
-          grep -q 'fail2ban-client -x start' asterisk/rootfs/usr/local/bin/asterisk-ha-start
+          grep -q 'server_entry_runtime.py' asterisk/rootfs/usr/local/bin/asterisk-ha-start
+          grep -q 'fail2ban-client -f -x' asterisk/rootfs/usr/local/bin/asterisk-ha-start
           grep -q '/share/asterisk-ivr' asterisk/rootfs/usr/local/bin/asterisk-ha-start
           grep -q 'fxs_secret' asterisk/rootfs/opt/asterisk-ha/ht503.py
           grep -q 'module reload res_pjsip.so' asterisk/rootfs/opt/asterisk-ha/server_entry.py
