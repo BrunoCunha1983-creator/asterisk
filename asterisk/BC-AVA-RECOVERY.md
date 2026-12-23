@@ -41,3 +41,19 @@ and HA notification tools are not yet integrated or validated.
 6. Verify real SIP calls to the AVA test extension, both audio directions,
    interruption, hangup and offline fallback. Test every selected provider.
 Do not merge or deploy before these checks succeed.
+
+## Reinstall / interrupted first boot (rc4)
+- A lone valid secrets.json with no existing managed PBX configuration is no
+  longer treated as proof of a previous PBX. Bootstrap may finish.
+- Recover current/previous backup first; recognized legacy PBX JSON with a
+  missing routes section is migrated without discarding other keys. Also
+  check legacy root-level PBX/secret files.
+- If prior PBX evidence exists and no valid pbx.json can be recovered, the
+  default remains fail-closed. Restore an older Home Assistant backup if available.
+- If you accept recreating missing PBX state, first back up the add-on externally,
+  set recovery_initialize_missing: true, start once, then set it back to false.
+  Old state and Asterisk configuration files are archived under
+  /data/bc-recovery/manual-recovery before initialization. The active generated
+  configuration will be rebuilt from the fresh PBX; old SIP extensions will
+  not automatically return. Existing valid secrets are retained. The option
+  cannot replace missing/corrupt AMI/ARI secrets when previous state exists.

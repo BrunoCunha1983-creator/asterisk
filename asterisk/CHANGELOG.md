@@ -1,3 +1,10 @@
+# 0.3.0-rc4
+
+- Handle incomplete first installation with valid existing secrets.
+- Recover recognizable legacy PBX JSON and legacy root-level files.
+- Add opt-in one-time PBX initialization with private archive for unrecoverable prior installations.
+- Keep valid configurations and credentials; do not silently reset existing PBX state.
+
 # 0.3.0-rc3
 
 - Build bundled PJPROJECT and other third-party libraries serially, then bound Asterisk/chan_dongle builds to two jobs by default.

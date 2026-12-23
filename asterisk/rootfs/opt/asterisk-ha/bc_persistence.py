@@ -85,26 +85,91 @@ def state_lock(backup):
         os.close(fd)
 
 
-def recover(config=CONFIG, backup=BACKUP, fresh=True):
+def legacy_json(name, text):
+    """Only add a missing routes section to recognizable legacy PBX JSON."""
+    if text is None:
+        return None
+    if valid(name,text):
+        return text
+    if name != "pbx.json":
+        return None
+    try:
+        data=json.loads(text)
+        if not isinstance(data,dict) or not isinstance(data.get("extensions"),list):
+            return None
+        if "routes" in data:
+            return None
+        if any(not isinstance(e,dict) or not e.get("extension") for e in data["extensions"]):
+            return None
+        data["routes"]={}
+        return json.dumps(data,ensure_ascii=False,indent=2)+"\n"
+    except (ValueError,TypeError):
+        return None
+
+
+def has_pbx_evidence(config, backup):
+    """A surviving secrets file alone does not establish a configured PBX."""
+    for folder in (config/"asterisk",backup/"current/asterisk",backup/"previous/asterisk"):
+        for path in folder.glob("*gui.conf"):
+            text=good(path) or ""
+            if path.name in ("extensions_dongle_gui.conf",):
+                # Incoming GSM default is generated even without a configured modem.
+                continue
+            if any(line.strip() and not line.lstrip().startswith(";") for line in text.splitlines()):
+                return True
+        text=good(folder/"dongle.conf") or ""
+        if any(section not in ("general","defaults") for section in re.findall(r"(?m)^\s*\[([^]]+)\]",text)):
+            return True
+    return False
+
+
+def archive_recovery(config, backup):
+    """Archive existing files before explicit initialization; never delete the tree."""
+    archive=backup/"manual-recovery"/str(time.time_ns())
+    archive.mkdir(parents=True,mode=0o700)
+    for name in ("state","asterisk"):
+        source=config/name
+        if source.is_dir():
+            shutil.copytree(source,archive/name,symlinks=True)
+    for generation in ("current","previous"):
+        source=backup/generation
+        if source.is_dir():
+            shutil.copytree(source,archive/("backup-"+generation),symlinks=True)
+    print("[BC Recovery] Preserved old configuration in",archive,flush=True)
+    return archive
+
+
+def recover(config=CONFIG, backup=BACKUP, fresh=True, initialize_missing=False):
     with state_lock(backup):
-        return _recover(config,backup,fresh)
+        return _recover(config,backup,fresh,initialize_missing)
 
 
-def _recover(config, backup, fresh):
+def _recover(config, backup, fresh, initialize_missing):
     state = config/"state"
     state.mkdir(parents=True,exist_ok=True)
-    prior = (backup/"initialized").exists() or any(
-        (state/n).exists() or (backup/"current/state"/n).exists() or
-        (backup/"previous/state"/n).exists() for n in CRITICAL)
+    initialized=(backup/"initialized").exists()
+    pbx_evidence=has_pbx_evidence(config,backup)
+    recovery_marker=backup/"manual-initialization-used"
+    if not initialize_missing and recovery_marker.exists():
+        recovery_marker.unlink()
+    allow_manual=fresh and initialize_missing and not recovery_marker.exists()
+    archived=False
     restored = []
     for name in CRITICAL:
         path = state/name
-        text = good(path,True)
+        raw=good(path)
+        text=legacy_json(name,raw)
         if text is not None:
+            if text!=raw:
+                archive_recovery(config,backup)
+                atomic_text(path,text,0o600)
+                restored.append(name)
             mirror(Path("state")/name,text,backup)
             continue
-        for generation in ("current","previous"):
-            text = good(backup/generation/"state"/name,True)
+        candidates=[backup/generation/"state"/name for generation in ("current","previous")]
+        candidates.extend([config/name,backup.parent/name])
+        for candidate in candidates:
+            text=legacy_json(name,good(candidate))
             if text is not None:
                 if path.exists():
                     quarantine=backup/"quarantine"/(name+"."+str(time.time_ns())+".bad")
@@ -116,8 +181,27 @@ def _recover(config, backup, fresh):
                 restored.append(name)
                 break
         else:
-            if prior or not fresh:
-                raise RuntimeError("Missing or corrupt "+name+"; restore backup. Defaults NOT generated.")
+            # Fresh interrupted bootstrap can leave only secrets.json behind.
+            # Do not silently overwrite an existing PBX or a corrupt file.
+            file_evidence=path.exists() or any(candidate.exists() for candidate in candidates)
+            safe_fresh=fresh and not initialized and not file_evidence and not pbx_evidence
+            if name=="secrets.json" and good(state/"pbx.json",True) is not None:
+                safe_fresh=False
+            if safe_fresh:
+                print("[BC Recovery] Fresh/incomplete first install:",name,flush=True)
+                continue
+            if allow_manual and name=="pbx.json":
+                if not archived:
+                    archive_recovery(config,backup)
+                    archived=True
+                if path.exists():
+                    path.unlink()
+                print("[BC Recovery] Explicit initialization of missing PBX state; old files archived.",flush=True)
+                continue
+            raise RuntimeError("Missing or corrupt "+name+
+                "; restore backup. If only PBX state is unavailable and you accept a fresh PBX, enable recovery_initialize_missing once. Defaults NOT generated.")
+    if archived:
+        atomic_text(recovery_marker,"1\n",0o600)
     if all(good(state/n,True) is not None for n in CRITICAL):
         atomic_text(backup/"initialized","1\n",0o600)
     return restored
@@ -221,7 +305,11 @@ if __name__=="__main__":
     import sys
     action=sys.argv[1]
     if action=="recover":
-        print("[BC Recovery] restored:",recover(),flush=True)
+        try:
+            opts=json.loads(Path("/data/options.json").read_text())
+        except (OSError,ValueError):
+            opts={}
+        print("[BC Recovery] restored:",recover(initialize_missing=opts.get("recovery_initialize_missing") is True),flush=True)
         restore_missing()
         snapshot()
     elif action=="runtime":

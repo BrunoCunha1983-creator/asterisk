@@ -48,3 +48,48 @@ class RecoveryTest(unittest.TestCase):
         p.unlink()
         restore_missing(self.c,self.b)
         self.assertEqual(p.read_text(),"[original]\n")
+
+class ReinstallTest(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.c=Path(self.temp.name)/"config"
+        self.b=Path(self.temp.name)/"backup"
+        self.p=self.c/"state/pbx.json"
+        self.s=self.c/"state/secrets.json"
+        self.sec={"ami_user":"u","ami_password":"p","ari_user":"u","ari_password":"q"}
+        save_json(self.s,self.sec,self.c,self.b)
+    def tearDown(self):
+        self.temp.cleanup()
+    def test_interrupted_first_install(self):
+        self.assertEqual(recover(self.c,self.b),[])
+        self.assertFalse(self.p.exists())
+        self.assertEqual(json.loads(self.s.read_text()),self.sec)
+    def test_legacy_missing_routes(self):
+        atomic_text(self.p,json.dumps({"extensions":[{"extension":"101","secret":"keep"}],"ivrs":[{"id":"old"}]}))
+        self.assertIn("pbx.json",recover(self.c,self.b))
+        data=json.loads(self.p.read_text())
+        self.assertEqual(data["extensions"][0]["secret"],"keep")
+        self.assertEqual(data["ivrs"],[{"id":"old"}])
+        self.assertEqual(data["routes"],{})
+    def test_legacy_path(self):
+        atomic_text(self.c/"pbx.json",json.dumps({"extensions":[],"routes":{}}))
+        self.assertIn("pbx.json",recover(self.c,self.b))
+    def test_old_configuration_not_reset_without_consent(self):
+        f=self.c/"asterisk/pjsip_gui.conf"
+        atomic_text(f,"[101]\ntype=endpoint\n")
+        with self.assertRaises(RuntimeError):
+            recover(self.c,self.b)
+        self.assertFalse(self.p.exists())
+        self.assertEqual(f.read_text(),"[101]\ntype=endpoint\n")
+    def test_explicit_recovery_archives_old_configuration(self):
+        f=self.c/"asterisk/pjsip_gui.conf"
+        atomic_text(f,"[101]\ntype=endpoint\n")
+        atomic_text(self.p,"{broken")
+        recover(self.c,self.b,initialize_missing=True)
+        self.assertFalse(self.p.exists())
+        archived=list((self.b/"manual-recovery").glob("*/asterisk/pjsip_gui.conf"))
+        self.assertEqual(len(archived),1)
+        self.assertEqual(archived[0].read_text(),f.read_text())
+        self.assertEqual(json.loads(self.s.read_text()),self.sec)
+        with self.assertRaises(RuntimeError):
+            recover(self.c,self.b,initialize_missing=True)
