@@ -41,6 +41,14 @@ jobs:
             asterisk/rootfs/opt/asterisk-ha/server_entry.py
           python -m py_compile custom_components/asterisk_pbx/*.py
 
+      - name: Test durable PBX state
+        env:
+          PYTHONPATH: asterisk/rootfs/opt/asterisk-ha
+        run: |
+          python -m compileall -q asterisk/rootfs/opt/asterisk-ha
+          python -m unittest discover -s asterisk/tests -v
+          sh -n asterisk/rootfs/usr/local/bin/asterisk-ha-start
+
       - name: Validate JSON files
         run: |
           python -m json.tool custom_components/asterisk_pbx/manifest.json >/dev/null
