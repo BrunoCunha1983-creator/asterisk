@@ -41,10 +41,11 @@ jobs:
             asterisk/rootfs/opt/asterisk-ha/server_entry.py
           python -m py_compile custom_components/asterisk_pbx/*.py
 
-      - name: Test durable PBX state
+      - name: Test durable PBX state and AVA dialplan
         env:
           PYTHONPATH: asterisk/rootfs/opt/asterisk-ha
         run: |
+          python -m pip install PyYAML
           python -m compileall -q asterisk/rootfs/opt/asterisk-ha
           python -m unittest discover -s asterisk/tests -v
           sh -n asterisk/rootfs/usr/local/bin/asterisk-ha-start
