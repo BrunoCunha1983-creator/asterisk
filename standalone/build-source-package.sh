@@ -5,11 +5,18 @@ AST_SHA256="3bd5ee040509a3d3cd9b1ba9520c18e6ec0a7e7981ca68c457dcd36ba3c54d94"
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${WORK:-$BASE/.build-standalone}"
 OUT="${OUT:-$BASE/dist}"
-SRC_URL="https://downloads.asterisk.org/pub/telephony/asterisk/asterisk-${AST_VERSION}.tar.gz"
+SRC_URL="https://downloads.asterisk.org/pub/telephony/asterisk/releases/asterisk-${AST_VERSION}.tar.gz"
 rm -rf "$WORK"
 mkdir -p "$WORK" "$OUT"
-wget -q "$SRC_URL" -O "$WORK/asterisk.tar.gz"
-echo "$AST_SHA256  $WORK/asterisk.tar.gz" | sha256sum -c -
+ok=0
+for url in "$SRC_URL" "https://ftp3.us.freebsd.org/pub/pkgsrc/distfiles/asterisk-${AST_VERSION}/asterisk-${AST_VERSION}.tar.gz"; do
+    if wget --tries=3 --timeout=60 --no-verbose "$url" -O "$WORK/asterisk.tar.gz" && \
+       echo "$AST_SHA256  $WORK/asterisk.tar.gz" | sha256sum -c -; then
+        ok=1; break
+    fi
+    rm -f "$WORK/asterisk.tar.gz"
+done
+test "$ok" = 1
 tar -xzf "$WORK/asterisk.tar.gz" -C "$WORK"
 ROOT="$WORK/asterisk-${AST_VERSION}"
 cp "$BASE/standalone/install-chan-dongle.sh" "$ROOT/install-chan-dongle.sh"

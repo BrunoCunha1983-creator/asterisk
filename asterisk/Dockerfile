@@ -15,8 +15,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ARG ASTERISK_SHA256=3bd5ee040509a3d3cd9b1ba9520c18e6ec0a7e7981ca68c457dcd36ba3c54d94
 WORKDIR /src
-RUN wget -q "https://downloads.asterisk.org/pub/telephony/asterisk/asterisk-${ASTERISK_VERSION}.tar.gz" -O /tmp/asterisk.tar.gz \
-    && echo "${ASTERISK_SHA256}  /tmp/asterisk.tar.gz" | sha256sum -c - \
+RUN set -eu; \
+    archive="asterisk-${ASTERISK_VERSION}.tar.gz"; \
+    ok=0; \
+    for url in \
+      "https://downloads.asterisk.org/pub/telephony/asterisk/releases/${archive}" \
+      "https://ftp3.us.freebsd.org/pub/pkgsrc/distfiles/asterisk-${ASTERISK_VERSION}/${archive}"; do \
+      echo "Downloading ${url}"; \
+      if wget --tries=3 --timeout=60 --no-verbose "$url" -O /tmp/asterisk.tar.gz && \
+         echo "${ASTERISK_SHA256}  /tmp/asterisk.tar.gz" | sha256sum -c -; then \
+        ok=1; break; \
+      fi; \
+      rm -f /tmp/asterisk.tar.gz; \
+    done; \
+    test "$ok" = 1 \
     && tar -xzf /tmp/asterisk.tar.gz \
     && mv asterisk-${ASTERISK_VERSION} asterisk \
     && rm /tmp/asterisk.tar.gz
