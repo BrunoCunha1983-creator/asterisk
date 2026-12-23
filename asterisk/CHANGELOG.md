@@ -1,3 +1,11 @@
+# 0.3.0-rc5
+
+- Fix EXDEV startup failure during spool migration; no directory rename or deletion.
+- Copy legacy files without overwriting existing persistent data and set astspooldir directly.
+- Prevent reimport of deleted voicemail after successful migration; respect custom spool paths.
+- Match AVA recording path to Asterisk spool location.
+- Add spool migration regression tests; full container boot and calls still need validation.
+
 # 0.3.0-rc4
 
 - Handle incomplete first installation with valid existing secrets.

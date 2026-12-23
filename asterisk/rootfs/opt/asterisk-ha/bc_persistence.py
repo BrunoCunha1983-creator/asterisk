@@ -258,47 +258,90 @@ def restore_missing(config=CONFIG,backup=BACKUP):
                 atomic_text(target,text,0o600)
 
 
-def runtime_storage(config=CONFIG):
-    """Persist AstDB and voicemail, without overriding custom AstDB location."""
-    db=config/"runtime/astdb"
+def spool_path(config=CONFIG):
+    """Read the actual Asterisk spool path, including an explicit custom path."""
+    text=(config/"asterisk/asterisk.conf").read_text()
+    match=re.search(r"(?m)^[ \t]*astspooldir[ \t]*=>[ \t]*([^;\r\n]+)",text)
+    return Path(match.group(1).strip()) if match else Path("/var/spool/asterisk")
+
+
+def copy_missing_file(source,target):
+    """Never replace an existing persistent file or leave a partial copy."""
+    if target.exists() or target.is_symlink():
+        return
+    target.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix=".bc-migrate-",dir=target.parent)
+    os.close(fd)
+    try:
+        shutil.copy2(source,tmp)
+        with open(tmp,"rb") as f:
+            os.fsync(f.fileno())
+        # Publish only if the destination does not already exist.
+        try:
+            os.link(tmp,target)
+        except FileExistsError:
+            pass
+    finally:
+        os.unlink(tmp)
+
+
+def migrate_spool(config=CONFIG, legacy=Path("/var/spool/asterisk")):
+    """Copy old data once, then switch astspooldir; never rename a mountpoint."""
+    conf=config/"asterisk/asterisk.conf"
+    text=conf.read_text()
     spool=config/"runtime/spool"
-    db.mkdir(parents=True,exist_ok=True,mode=0o700)
+    current=spool_path(config)
+    if current not in (Path("/var/spool/asterisk"),legacy,spool):
+        print("[BC Recovery] Custom astspooldir retained:",current,flush=True)
+        return current
     spool.mkdir(parents=True,exist_ok=True,mode=0o700)
+    if legacy.is_symlink() and legacy.resolve()!=spool.resolve():
+        raise RuntimeError("Custom spool link needs manual migration")
+    marker=spool/".bc-spool-migrated"
+    if not marker.exists():
+        if legacy.is_dir() and legacy.resolve()!=spool.resolve():
+            for source in legacy.rglob("*"):
+                if source.is_symlink():
+                    continue
+                target=spool/source.relative_to(legacy)
+                if source.is_dir():
+                    target.mkdir(parents=True,exist_ok=True)
+                elif source.is_file():
+                    copy_missing_file(source,target)
+        # Existing rc4 copies are retained, and old deleted messages are not
+        # resurrected by another migration at every restart.
+        atomic_text(marker,"1\n",0o600)
+    for name in ("voicemail","monitor","outgoing","outgoing_done","tmp","dictate","meetme","system"):
+        (spool/name).mkdir(parents=True,exist_ok=True,mode=0o700)
+    pattern=r"(?m)^([ \t]*astspooldir[ \t]*=>[ \t]*)[^;\r\n]+"
+    if re.search(pattern,text):
+        updated=re.sub(pattern,lambda m:m.group(1)+str(spool),text,count=1)
+    else:
+        updated=re.sub(r"(?m)^(\[directories\][ \t]*)$",lambda m:m.group(1)+"\nastspooldir => "+str(spool),text,count=1)
+        if updated==text:
+            raise RuntimeError("Missing directories section in asterisk.conf")
+    if updated!=text:
+        atomic_text(conf,updated)
+    print("[BC Recovery] Persistent spool:",spool,"(legacy retained)",flush=True)
+    return spool
+
+
+def runtime_storage(config=CONFIG):
+    """Persist AstDB and voicemail, without moving mounted directories."""
+    db=config/"runtime/astdb"
+    db.mkdir(parents=True,exist_ok=True,mode=0o700)
     conf=config/"asterisk/asterisk.conf"
     text=conf.read_text()
     if re.search(r"(?m)^[ \t]*astdbdir[ \t]*=>[ \t]*/var/lib/asterisk[ \t]*$",text):
         old=Path("/var/lib/asterisk/astdb.sqlite3")
         if old.is_file() and not (db/old.name).exists():
             for suffix in ("","-wal","-shm"):
-                p=Path(str(old)+suffix)
-                if p.is_file():
-                    shutil.copy2(p,db/p.name)
+                source=Path(str(old)+suffix)
+                if source.is_file():
+                    copy_missing_file(source,db/source.name)
         text=re.sub(r"(?m)^[ \t]*astdbdir[ \t]*=>[ \t]*/var/lib/asterisk[ \t]*$","astdbdir => "+str(db),text)
         atomic_text(conf,text)
-    legacy=Path("/var/spool/asterisk")
-    if legacy.is_symlink():
-        if legacy.resolve()!=spool.resolve():
-            raise RuntimeError("Custom spool link needs manual migration")
-        return
-    if legacy.is_dir():
-        for p in legacy.rglob("*"):
-            if p.is_symlink():
-                continue
-            target=spool/p.relative_to(legacy)
-            if p.is_dir():
-                target.mkdir(parents=True,exist_ok=True)
-            elif p.is_file() and not target.exists():
-                target.parent.mkdir(parents=True,exist_ok=True)
-                shutil.copy2(p,target)
-        old=legacy.with_name("asterisk.bc-legacy-"+str(time.time_ns()))
-        legacy.rename(old)
-        try:
-            legacy.symlink_to(spool,target_is_directory=True)
-        except OSError:
-            old.rename(legacy)
-            raise
-    else:
-        legacy.symlink_to(spool,target_is_directory=True)
+    migrate_spool(config)
 
 
 if __name__=="__main__":

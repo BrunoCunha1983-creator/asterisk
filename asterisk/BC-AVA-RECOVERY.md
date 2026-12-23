@@ -57,3 +57,6 @@ Do not merge or deploy before these checks succeed.
   configuration will be rebuilt from the fresh PBX; old SIP extensions will
   not automatically return. Existing valid secrets are retained. The option
   cannot replace missing/corrupt AMI/ARI secrets when previous state exists.
+
+## rc5: mounted spool migration
+The original /var/spool/asterisk is no longer renamed or deleted. Existing files are copied only if missing into /config/runtime/spool, then the Asterisk astspooldir setting is changed. A persistent marker prevents copying deleted voicemail back on each reboot. Custom astspooldir values are preserved. AVA's recording path follows the actual configured spool. This also handles partial copies created by rc4.

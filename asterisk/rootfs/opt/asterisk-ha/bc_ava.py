@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 import yaml
-from bc_persistence import atomic_text
+from bc_persistence import atomic_text, spool_path
 
 CONF=Path("/config/asterisk")
 STATE=Path("/config/state")
@@ -206,7 +206,7 @@ def supervise():
                PYTHONPATH="/app",PYTHONUNBUFFERED="1",PYTHONDONTWRITEBYTECODE="1",
                HEALTH_BIND_HOST="127.0.0.1",HEALTH_BIND_PORT="15000",
                CALL_HISTORY_DB_PATH="/app/data/call_history.db",
-               ASTERISK_RECORDING_PATH="/var/spool/asterisk/monitor",
+               ASTERISK_RECORDING_PATH=str(spool_path()/"monitor"),
                TZ=str(opt.get("timezone","Europe/Lisbon")),HOME=str(ROOT))
     provider=opt.get("ava_provider","custom")
     if provider in PROVIDERS:

@@ -93,3 +93,41 @@ class ReinstallTest(unittest.TestCase):
         self.assertEqual(json.loads(self.s.read_text()),self.sec)
         with self.assertRaises(RuntimeError):
             recover(self.c,self.b,initialize_missing=True)
+
+
+class SpoolMigrationTest(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.root=Path(self.temp.name)
+        self.c=self.root/"config"
+        self.legacy=self.root/"old-spool"
+        self.conf=self.c/"asterisk/asterisk.conf"
+        self.target=self.c/"runtime/spool"
+        atomic_text(self.conf,"[directories]\nastspooldir => /var/spool/asterisk\n[options]\nverbose = 3\n")
+        atomic_text(self.legacy/"voicemail/100/INBOX/msg0000.txt","old voicemail")
+    def tearDown(self):
+        self.temp.cleanup()
+    def test_no_directory_rename_and_idempotent(self):
+        from bc_persistence import migrate_spool, spool_path
+        from unittest.mock import patch
+        with patch("pathlib.Path.rename",side_effect=OSError(18,"Invalid cross-device link")):
+            self.assertEqual(migrate_spool(self.c,self.legacy),self.target)
+            self.assertEqual(spool_path(self.c),self.target)
+            self.assertTrue(self.legacy.is_dir())
+            msg=self.target/"voicemail/100/INBOX/msg0000.txt"
+            self.assertEqual(msg.read_text(),"old voicemail")
+            msg.unlink()
+            migrate_spool(self.c,self.legacy)
+            self.assertFalse(msg.exists())
+    def test_existing_copy_not_overwritten(self):
+        from bc_persistence import migrate_spool
+        msg=self.target/"voicemail/100/INBOX/msg0000.txt"
+        atomic_text(msg,"new voicemail")
+        migrate_spool(self.c,self.legacy)
+        self.assertEqual(msg.read_text(),"new voicemail")
+    def test_custom_path_preserved(self):
+        from bc_persistence import migrate_spool
+        custom=self.root/"custom"
+        atomic_text(self.conf,"[directories]\nastspooldir => "+str(custom)+"\n")
+        self.assertEqual(migrate_spool(self.c,self.legacy),custom)
+        self.assertFalse(self.target.exists())
