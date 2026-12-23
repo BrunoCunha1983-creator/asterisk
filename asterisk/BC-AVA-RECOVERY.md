@@ -60,3 +60,6 @@ Do not merge or deploy before these checks succeed.
 
 ## rc5: mounted spool migration
 The original /var/spool/asterisk is no longer renamed or deleted. Existing files are copied only if missing into /config/runtime/spool, then the Asterisk astspooldir setting is changed. A persistent marker prevents copying deleted voicemail back on each reboot. Custom astspooldir values are preserved. AVA's recording path follows the actual configured spool. This also handles partial copies created by rc4.
+
+## rc6 WebGUI
+Use Open Web UI in Home Assistant (Ingress), then AVA AI. Save and apply writes /config/ava-control/settings.json (0600) with a previous generation, which takes precedence over HA add-on AVA options. Blank key keeps the stored key for the selected provider. Start/stop/restart only controls AVA, not Asterisk. Applying changes may interrupt active AVA calls. Test with the chosen SIP extension before manually changing inbound routes. Custom mode still needs a compatible manually configured AVA pipeline; native Wyoming, autonomous recados and notifications are not yet integrated. Back up the entire add-on externally.

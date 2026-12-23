@@ -75,13 +75,6 @@ python3 "$APP/ivr_dialplan_migration.py"
 python3 "$APP/wakeup_dialplan.py"
 python3 "$APP/bc_persistence.py" runtime
 
-AVA_PREPARED=0
-if /opt/ava-venv/bin/python "$APP/bc_ava.py" prepare; then
-  AVA_PREPARED=1
-else
-  echo "[BC AVA] preparation failed; normal PBX routes remain available."
-fi
-
 # Fail2ban is deliberately non-fatal for PBX availability. Use fail2ban-client
 # to start BOTH server and jails, but request foreground mode so the process is
 # stable inside this container without systemd. One explicit socket path is
@@ -190,11 +183,8 @@ PY
 VFLAGS="$(python3 -c 'import sys; n=max(0,min(9,int(sys.argv[1]))); print("-"+"v"*n if n else "")' "$VERBOSE")"
 asterisk -f -C "$CONF/asterisk.conf" -U root -G root $VFLAGS &
 AST_PID=$!
-AVA_PID=""
-if [ "$AVA_PREPARED" = "1" ]; then
-  /opt/ava-venv/bin/python "$APP/bc_ava.py" supervise &
-  AVA_PID=$!
-fi
+/opt/ava-venv/bin/python "$APP/bc_ava.py" manager &
+AVA_PID=$!
 python3 "$APP/bc_persistence.py" watch &
 RECOVERY_PID=$!
 

@@ -1,3 +1,11 @@
+# 0.3.0-rc6
+
+- AVA manager in the existing authenticated Ingress UI: provider, key, model, voice, greeting, prompt, barge-in, SIP extension and fallback.
+- Persistent WebGUI settings with previous generation, independent of PBX configuration.
+- Start, stop, restart and apply AVA without restarting Asterisk; no automatic inbound routing changes.
+- Restrict AVA management API to Home Assistant Ingress, CSRF token, no key disclosure.
+- Candidate: end-to-end live audio and provider validation still required.
+
 # 0.3.0-rc5
 
 - Fix EXDEV startup failure during spool migration; no directory rename or deletion.

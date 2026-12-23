@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 import yaml
 from bc_persistence import atomic_text, spool_path
+from bc_ava_settings import effective
 
 CONF=Path("/config/asterisk")
 STATE=Path("/config/state")
@@ -30,7 +31,7 @@ CHILD=None
 
 
 def options():
-    return json.loads(Path("/data/options.json").read_text())
+    return effective()
 
 
 def set_status(**values):
@@ -113,7 +114,7 @@ def prepare_engine(opt):
         if source.is_file() and not source.is_symlink():
             relative=source.relative_to(DEFAULTS)
             target=config/relative
-            if relative.as_posix() != "ai-agent.yaml" and not target.exists():
+            if source.suffix.lower() in (".yaml",".yml",".json",".md",".txt") and relative.as_posix() != "ai-agent.yaml" and not target.exists():
                 atomic_text(target,source.read_text(encoding="utf-8"))
     if provider in PROVIDERS:
         file=DEFAULTS/PROVIDERS[provider][0]
@@ -141,6 +142,15 @@ def prepare_engine(opt):
         prompt=str(opt.get("ava_instructions") or "Responde em português de Portugal.")
         cfg.setdefault("llm",{}).update(initial_greeting=greeting,prompt=prompt)
         cfg.setdefault("contexts",{}).setdefault("default",{}).update(greeting=greeting,prompt=prompt,provider=provider)
+        profile=cfg.setdefault("providers",{}).setdefault(provider,{})
+        profile.update(greeting=greeting,instructions=prompt)
+        model=str(opt.get("ava_model") or "").strip()
+        voice=str(opt.get("ava_voice") or "").strip()
+        if model:
+            profile["llm_model" if provider=="google_live" else "model"]=model
+        if voice:
+            profile[{"google_live":"tts_voice_name","deepgram":"tts_model","openai_realtime":"voice"}[provider]]=voice
+        cfg.setdefault("barge_in",{})["enabled"]=bool(opt.get("ava_barge_in",True))
     # Generated base only. Preserve the operator's ai-agent.local.yaml and custom YAML.
     atomic_text(config/"ai-agent.yaml",yaml.safe_dump(cfg,sort_keys=False,allow_unicode=True))
     for name in ("config","data","logs","models"):
@@ -227,7 +237,7 @@ def supervise():
         set_status(**{**status,"state":"starting"})
         try:
             CHILD=subprocess.Popen(["/opt/ava-venv/bin/python","/app/main.py"],cwd="/app",env=env,
-                user=user.pw_uid,group=user.pw_gid,extra_groups=[],start_new_session=True)
+                user=user.pw_uid,group=user.pw_gid,extra_groups=[])
             set_status(**{**status,"state":"process_running"})
             code=CHILD.wait()
             if not STOP:
@@ -240,9 +250,82 @@ def supervise():
     set_status(**{**status,"state":"stopped"})
 
 
+def manager():
+    """Watch persisted UI settings and control only AVA, never the PBX process."""
+    import hashlib
+    global STOP
+    worker=None
+    applied=None
+    retry_at=0
+    def stopping(signum,frame):
+        global STOP
+        STOP=True
+    for sig in (signal.SIGTERM,signal.SIGINT):
+        signal.signal(sig,stopping)
+
+    def stop_worker():
+        nonlocal worker
+        if worker is not None and worker.poll() is None:
+            worker.terminate()
+            try:
+                worker.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(worker.pid,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                worker.wait(timeout=5)
+        worker=None
+
+    def cli(command):
+        return subprocess.run(["/usr/sbin/asterisk","-C",str(CONF/"asterisk.conf"),"-rx",command],
+                              capture_output=True,text=True,timeout=10)
+
+    try:
+        while not STOP:
+            try:
+                opt=options()
+                digest=hashlib.sha256(json.dumps(opt,sort_keys=True).encode()).hexdigest()
+                if digest!=applied:
+                    # Do not apply a route until the PBX control socket is ready.
+                    check=cli("core show version")
+                    if check.returncode!=0 or "Asterisk" not in check.stdout:
+                        time.sleep(2)
+                        continue
+                    stop_worker()
+                    try:
+                        prepare()
+                        result=cli("dialplan reload")
+                        if result.returncode!=0 or "Unable to connect" in result.stdout+result.stderr:
+                            raise RuntimeError("Dialplan reload failed")
+                    except Exception as exc:
+                        set_status(enabled=bool(opt.get("ava_enabled")),state="configuration_error",
+                                   error_type=type(exc).__name__)
+                        applied=digest
+                        time.sleep(2)
+                        continue
+                    if opt.get("ava_enabled"):
+                        worker=subprocess.Popen([sys.executable,__file__,"supervise"],start_new_session=True)
+                    applied=digest
+                    retry_at=time.monotonic()+15
+                elif worker is not None and worker.poll() is not None and time.monotonic()>=retry_at:
+                    # Reprepare on crash; leave PBX and other services alone.
+                    applied=None
+                    retry_at=time.monotonic()+15
+                time.sleep(2)
+            except Exception as exc:
+                stop_worker()
+                set_status(state="manager_error",error_type=type(exc).__name__)
+                applied=None
+                time.sleep(5)
+    finally:
+        stop_worker()
+        set_status(state="stopped")
+
+
 if __name__=="__main__":
     try:
-        {"prepare":prepare,"supervise":supervise}[sys.argv[1]]()
+        {"prepare":prepare,"supervise":supervise,"manager":manager}[sys.argv[1]]()
     except Exception as e:
         print("[BC AVA]",type(e).__name__,"— inspect AVA settings",flush=True)
         raise SystemExit(1)
