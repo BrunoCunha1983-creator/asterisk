@@ -1,3 +1,11 @@
+# 0.3.0-rc3
+
+- Build bundled PJPROJECT and other third-party libraries serially, then bound Asterisk/chan_dongle builds to two jobs by default.
+- Enable NOISY_BUILD to expose the actual compiler error and print resource/cgroup diagnostics on third-party failure.
+- Stop masking configure and menuselect failures.
+- Retain the same PBX, AVA integration, persistent configuration and add-on slug.
+- Candidate mitigation: the original compiler error was hidden; full build validation is pending.
+
 # 0.3.0-rc2
 
 - Fix Asterisk 22.11.0 source download: use official permanent releases archive, with a fallback mirror verified against the existing SHA256.

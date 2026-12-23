@@ -2,6 +2,8 @@ ARG BUILD_FROM=debian:bookworm-slim
 
 FROM ${BUILD_FROM} AS builder
 ARG ASTERISK_VERSION=22.11.0
+# Bound memory/CPU pressure on small HAOS VMs. Override at build time if needed.
+ARG ASTERISK_BUILD_JOBS=2
 ARG CHAN_DONGLE_REPO=https://github.com/wdoekes/asterisk-chan-dongle.git
 ARG CHAN_DONGLE_REF=31eb619600d5ce93237cd440c72db0bc33d7adfe
 ENV DEBIAN_FRONTEND=noninteractive
@@ -70,8 +72,22 @@ RUN ./configure --with-pjproject-bundled --with-jansson-bundled \
        --enable format_gsm \
        --enable CORE-SOUNDS-EN-WAV \
        --enable EXTRA-SOUNDS-EN-WAV \
-       menuselect.makeopts || true \
-    && make -j"$(nproc)" \
+       menuselect.makeopts
+
+# Build PJPROJECT serially first, then the remaining Asterisk modules with
+# bounded parallelism. NOISY_BUILD shows the real compiler failure.
+RUN set -eu; \
+    echo "Build resources:"; nproc; cat /proc/meminfo | head -n 5; df -h /src; \
+    for p in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events; do \
+      if [ -r "$p" ]; then echo "$p"; cat "$p"; fi; \
+    done; \
+    if ! make -j1 NOISY_BUILD=yes third-party; then \
+      echo "PJPROJECT/third-party build failed; memory and filesystem status:"; \
+      cat /proc/meminfo | head -n 5; df -h /src; \
+      if [ -r /sys/fs/cgroup/memory.events ]; then cat /sys/fs/cgroup/memory.events; fi; \
+      exit 1; \
+    fi; \
+    make -j"${ASTERISK_BUILD_JOBS}" NOISY_BUILD=yes \
     && make install DESTDIR=/stage
 
 # FreePBX/Issabel's classic wake-up service uses the prompt named
@@ -105,7 +121,7 @@ RUN git clone "$CHAN_DONGLE_REPO" /src/chan_dongle \
     && DESTDIR=/stage/usr/lib/asterisk/modules ./configure \
        --with-asterisk=/src/asterisk/include \
        --with-astversion="$ASTERISK_VERSION" \
-    && make -j"$(nproc)" \
+    && make -j"${ASTERISK_BUILD_JOBS}" \
     && cp chan_dongle.so /stage/usr/lib/asterisk/modules/chan_dongle.so
 
 FROM debian:bookworm-slim AS ava-build
