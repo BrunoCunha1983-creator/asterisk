@@ -109,6 +109,12 @@ def prepare_engine(opt):
         (ROOT/name).mkdir(parents=True,exist_ok=True,mode=0o700)
     provider=opt.get("ava_provider","custom")
     config=ROOT/"config"
+    for source in DEFAULTS.rglob("*"):
+        if source.is_file() and not source.is_symlink():
+            relative=source.relative_to(DEFAULTS)
+            target=config/relative
+            if relative.as_posix() != "ai-agent.yaml" and not target.exists():
+                atomic_text(target,source.read_text(encoding="utf-8"))
     if provider in PROVIDERS:
         file=DEFAULTS/PROVIDERS[provider][0]
         if not str(opt.get("ava_api_key") or "").strip():

@@ -45,10 +45,11 @@ jobs:
         env:
           PYTHONPATH: asterisk/rootfs/opt/asterisk-ha
         run: |
-          python -m pip install PyYAML
+          python -m pip install PyYAML pyserial
           python -m compileall -q asterisk/rootfs/opt/asterisk-ha
           python -m unittest discover -s asterisk/tests -v
           sh -n asterisk/rootfs/usr/local/bin/asterisk-ha-start
+          PYTHONPATH=asterisk/rootfs/opt/asterisk-ha python -c "import server_entry_runtime as r; assert 'AVA AI' in r.app.server.INDEX"
 
       - name: Validate JSON files
         run: |
@@ -351,3 +352,23 @@ jobs:
           grep -q 'NET_ADMIN' asterisk/config.yaml
           grep -q 'fail2ban nftables' asterisk/Dockerfile
           grep -q 'asterisk_pbx' custom_components/asterisk_pbx/manifest.json
+
+  candidate-amd64-image:
+    if: github.event_name == 'pull_request' && github.head_ref == 'bc-ava-persistence-v0.3.0'
+    runs-on: ubuntu-latest
+    needs: validate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build candidate without publishing
+        uses: docker/build-push-action@v6
+        with:
+          context: ./asterisk
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: bc-asterisk-ava:rc-test
+      - name: Check packaged Asterisk and AVA imports
+        run: |
+          docker run --rm --entrypoint /usr/sbin/asterisk bc-asterisk-ava:rc-test -V
+          docker run --rm --entrypoint /opt/ava-venv/bin/python bc-asterisk-ava:rc-test -c 'import sys; sys.path.insert(0,"/app"); import src.engine'

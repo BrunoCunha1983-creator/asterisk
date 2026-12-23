@@ -1,5 +1,7 @@
 """Atomic PBX state and private, last-known-good recovery."""
 import json
+import fcntl
+from contextlib import contextmanager
 import os
 import re
 import shutil
@@ -70,7 +72,25 @@ def mirror(relative, text, backup=BACKUP):
     atomic_text(current,text,0o600)
 
 
+@contextmanager
+def state_lock(backup):
+    backup.mkdir(parents=True,exist_ok=True,mode=0o700)
+    backup.chmod(0o700)
+    fd=os.open(backup/".lock",os.O_CREAT|os.O_RDWR,0o600)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd,fcntl.LOCK_UN)
+        os.close(fd)
+
+
 def recover(config=CONFIG, backup=BACKUP, fresh=True):
+    with state_lock(backup):
+        return _recover(config,backup,fresh)
+
+
+def _recover(config, backup, fresh):
     state = config/"state"
     state.mkdir(parents=True,exist_ok=True)
     prior = (backup/"initialized").exists() or any(
@@ -109,11 +129,12 @@ def save_json(path, obj, config=CONFIG, backup=BACKUP):
     if path.parent==config/"state" and path.name in CRITICAL:
         if not valid(path.name,text):
             raise ValueError("Invalid critical state: "+path.name)
-        old=good(path,True)
-        if old is not None:
-            mirror(Path("state")/path.name,old,backup)
-        atomic_text(path,text,0o600)
-        mirror(Path("state")/path.name,text,backup)
+        with state_lock(backup):
+            old=good(path,True)
+            if old is not None:
+                mirror(Path("state")/path.name,old,backup)
+            atomic_text(path,text,0o600)
+            mirror(Path("state")/path.name,text,backup)
     else:
         atomic_text(path,text)
 
@@ -137,7 +158,7 @@ def load_json(path, default, config=CONFIG, backup=BACKUP):
 def snapshot(config=CONFIG, backup=BACKUP):
     for folder,pattern in (("asterisk","*.conf"),("state","*.json")):
         for path in (config/folder).glob(pattern):
-            if path.is_symlink() or not path.is_file():
+            if (folder == "state" and path.name in CRITICAL) or path.is_symlink() or not path.is_file():
                 continue
             text=good(path,path.suffix==".json")
             if text is not None and text.strip():
